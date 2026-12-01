@@ -5,7 +5,8 @@ python -m pytest competition/frontdesk/test_frontdesk.py
 
 import json
 
-from build_dataset import eval_items
+from build_dataset import eval_items, finalize
+from rewrite import is_valid
 from scenarios import build_scenario
 from score import parse_turn, score_turn, summarize
 from world import AREA_CODES, NAME_PARTS, PEOPLE, VERTICALS
@@ -19,7 +20,7 @@ def _render(gold: dict) -> str:
 
 
 def _items(n: int = 300) -> list[dict]:
-    return [item for seed in range(n) for item in eval_items(build_scenario(seed, "eval"))]
+    return [item for seed in range(n) for item in eval_items(finalize(build_scenario(seed, "eval"), {}))]
 
 
 def test_gold_turns_score_exact():
@@ -77,3 +78,22 @@ def test_splits_share_no_entity():
 
 def test_scenarios_are_deterministic():
     assert build_scenario(7, "eval") == build_scenario(7, "eval")
+
+
+def test_keep_spans_appear_in_their_lines():
+    for seed in range(300):
+        for split in ("train", "eval"):
+            for m in build_scenario(seed, split)["messages"]:
+                if m["role"] == "user":
+                    assert all(k.casefold() in m["content"].casefold() for k in m["keep"]), (m["content"], m["keep"])
+
+
+def test_rewrite_check_keeps_gold_spans():
+    original, keep = (
+        "Hi, I'd like to book a haircut tomorrow. My name's Maria Lopez, 512-555-0142.",
+        ["haircut", "tomorrow", "Maria Lopez", "512-555-0142"],
+    )
+    assert is_valid(original, "Hey there, could I grab a haircut tomorrow? Maria Lopez here, 512-555-0142.", keep)
+    assert not is_valid(original, "Hey, could I get a haircut on Friday? Maria Lopez, 512-555-0142.", keep)
+    assert not is_valid(original, "Haircut tomorrow at 3 please, Maria Lopez, 512-555-0142.", keep)
+    assert not is_valid(original, "Haircut tomorrow,\nMaria Lopez, 512-555-0142.", keep)

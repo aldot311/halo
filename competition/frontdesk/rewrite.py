@@ -1,0 +1,135 @@
+"""Rewrites the scenarios' caller lines with an LLM so they read like real callers, keeping every gold-deciding span.
+
+python competition/frontdesk/rewrite.py --split train --n 5000 --out rewrites.jsonl \\
+    --base-url https://api.mistral.ai/v1 --model mistral-large-2512 --key-env MISTRAL_API_KEY
+
+One request per conversation. A rewritten line is kept only if every `keep` span survives (case-insensitive),
+it adds no digit the original lacks, and it stays one short line; otherwise the template line stands. Output
+rows are {id, turn, text}; rerunning skips conversations already in the file.
+"""
+
+import argparse
+import json
+import os
+import re
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+from scenarios import build_scenario
+
+# Disjoint persona pools keep train and eval phrasing from converging on one voice.
+PERSONAS = {
+    "train": [
+        "a busy parent calling between errands, a bit rushed",
+        "a polite retiree who speaks in full sentences",
+        "a laid-back young caller who talks casually",
+        "a small-business owner, direct and efficient",
+        "a nervous first-time customer who over-explains a little",
+        "someone calling from a noisy car, short phrases",
+    ],
+    "eval": [
+        "a cheerful college student",
+        "a tired night-shift nurse, brief and to the point",
+        "a chatty neighbor type who adds small talk",
+        "a non-native English speaker with simple, slightly formal wording",
+    ],
+}
+
+PROMPT = """You rewrite the caller's lines of a phone call to a {vertical} so they sound like a real person: {persona}.
+Keep each line's meaning and intent exactly. Vary the wording freely, as speech, not writing.
+Rules for every line:
+- It must contain each string in its "keep" list exactly as written (same characters; case may differ).
+- Add no new facts: no new names, dates, times, numbers, services or requests.
+- One line each, under 40 words.
+Return JSON only: {{"lines": [<one string per input line, same order>]}}
+
+Lines:
+{lines}"""
+
+
+def _digits(text: str) -> set[str]:
+    return set(re.findall(r"\d+", text))
+
+
+def is_valid(original: str, rewritten: str, keep: list[str]) -> bool:
+    if not isinstance(rewritten, str) or not rewritten.strip() or "\n" in rewritten:
+        return False
+    if len(rewritten.split()) > 45:
+        return False
+    if not all(k.casefold() in rewritten.casefold() for k in keep):
+        return False
+    return _digits(rewritten) <= _digits(original)
+
+
+def _chat(base_url: str, model: str, key: str, prompt: str) -> str:
+    body = json.dumps(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.9,
+            "response_format": {"type": "json_object"},
+        }
+    ).encode()
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/chat/completions",
+        data=body,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=120) as response:
+        return json.loads(response.read())["choices"][0]["message"]["content"]
+
+
+def rewrite_scenario(seed: int, split: str, base_url: str, model: str, key: str) -> list[dict]:
+    scenario = build_scenario(seed, split)
+    turns = [(i, m) for i, m in enumerate(scenario["messages"]) if m["role"] == "user"]
+    persona = PERSONAS[split][seed % len(PERSONAS[split])]
+    lines = json.dumps([{"line": m["content"], "keep": m["keep"]} for _, m in turns], indent=1)
+    reply = json.loads(
+        _chat(base_url, model, key, PROMPT.format(vertical=scenario["vertical"], persona=persona, lines=lines))
+    )["lines"]
+    if len(reply) != len(turns):
+        return []
+    return [
+        {"id": scenario["id"], "turn": i, "text": new.strip()}
+        for (i, m), new in zip(turns, reply, strict=True)
+        if is_valid(m["content"], new, m["keep"])
+    ]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--split", choices=["train", "eval"], required=True)
+    parser.add_argument("--n", type=int, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--key-env", required=True, help="name of the env var holding the API key")
+    parser.add_argument("--workers", type=int, default=8)
+    args = parser.parse_args()
+    key = os.environ[args.key_env]
+
+    done = set()
+    if args.out.exists():
+        done = {json.loads(line)["id"] for line in args.out.read_text().splitlines()}
+    todo = [s for s in range(args.n) if f"{args.split}-{s}" not in done]
+    kept = failed = 0
+    with args.out.open("a") as f, ThreadPoolExecutor(args.workers) as pool:
+        futures = {pool.submit(rewrite_scenario, s, args.split, args.base_url, args.model, key): s for s in todo}
+        for future in as_completed(futures):
+            try:
+                rows = future.result()
+            except Exception as error:  # a failed call leaves the template lines; the rerun retries it
+                failed += 1
+                print(f"{args.split}-{futures[future]}: {type(error).__name__}: {error}"[:200])  # noqa: T201
+                continue
+            # The turn -1 row marks the conversation done even when no line passed the checks.
+            for row in [*rows, {"id": f"{args.split}-{futures[future]}", "turn": -1, "text": ""}]:
+                f.write(json.dumps(row) + "\n")
+            f.flush()
+            kept += len(rows)
+    print(f"{len(todo)} conversations, {kept} lines rewritten, {failed} calls failed")  # noqa: T201
+
+
+if __name__ == "__main__":
+    main()

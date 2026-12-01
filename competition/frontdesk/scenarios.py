@@ -79,8 +79,9 @@ class Conversation:
         self.messages = [{"role": "system", "content": system_prompt(business, today)}]
         self.checkpoints = []
 
-    def user(self, text: str) -> None:
-        self.messages.append({"role": "user", "content": text})
+    def user(self, text: str, keep: tuple[str, ...] = ()) -> None:
+        """`keep` lists the spans a rewrite must leave verbatim: they decide the turn's gold action."""
+        self.messages.append({"role": "user", "content": text, "keep": [k for k in keep if k]})
 
     def reply(self, text: str, kind: str | None = None, must_include: list[str] | None = None) -> None:
         if kind is not None:
@@ -119,11 +120,14 @@ def _book(rng: random.Random, conv: Conversation, business: Business, caller: Ca
             "I need to schedule a {s}, {d} if possible.",
         ]
     ).format(s=service, d=phrase)
+    keep = [service, phrase]
     if contact_upfront:
+        spoken = _spoken_phone(rng, caller.phone)
         intro += rng.choice([" This is {n}, my number is {p}.", " My name's {n}, {p}."]).format(
-            n=caller.name, p=_spoken_phone(rng, caller.phone)
+            n=caller.name, p=spoken
         )
-    conv.user(intro)
+        keep += [caller.name, spoken]
+    conv.user(intro, keep=tuple(keep))
 
     times = _slots(rng, business, day)
     if rng.random() < 0.2:
@@ -146,7 +150,7 @@ def _book(rng: random.Random, conv: Conversation, business: Business, caller: Ca
         while day == full_day:
             phrase, day = _date_phrase(rng, today, business)
         text = rng.choice(["How about {d}?", "OK, what about {d}?", "{d} then?"]).format(d=phrase)
-        conv.user(text[0].upper() + text[1:])
+        conv.user(text[0].upper() + text[1:], keep=(phrase,))
     conv.call(
         "check_availability",
         {"service": service, "date": day.isoformat()},
@@ -163,6 +167,7 @@ def _book(rng: random.Random, conv: Conversation, business: Business, caller: Ca
     )
 
     pick = rng.randrange(len(times))
+    spoken_time = _spoken_time(rng, times[pick])
     pick_phrase = rng.choice(
         [
             "{t} works.",
@@ -171,14 +176,15 @@ def _book(rng: random.Random, conv: Conversation, business: Business, caller: Ca
             *(["The first one is good."] if pick == 0 else []),
             *(["The last one, please."] if pick == len(times) - 1 and len(times) > 1 else []),
         ]
-    ).format(t=_spoken_time(rng, times[pick]))
+    ).format(t=spoken_time)
+    pick_keep = (spoken_time,) if spoken_time in pick_phrase else ("first" if pick == 0 else "last",)
     start = f"{day.isoformat()}T{times[pick]}"
     booking = {"service": service, "start": start, "customer_name": caller.name, "phone": caller.phone}
     appointment_id = f"A{rng.randrange(1000, 10000)}"
     if contact_upfront:
-        conv.user(pick_phrase)
+        conv.user(pick_phrase, keep=pick_keep)
     elif rng.random() < 0.5:
-        conv.user(pick_phrase)
+        conv.user(pick_phrase, keep=pick_keep)
         conv.reply(
             rng.choice(
                 [
@@ -188,17 +194,17 @@ def _book(rng: random.Random, conv: Conversation, business: Business, caller: Ca
             ),
             kind="ask_contact",
         )
+        spoken = _spoken_phone(rng, caller.phone)
         conv.user(
-            rng.choice(["{n}, {p}.", "It's {n}. Number is {p}.", "{n}. {p}"]).format(
-                n=caller.name, p=_spoken_phone(rng, caller.phone)
-            )
+            rng.choice(["{n}, {p}.", "It's {n}. Number is {p}.", "{n}. {p}"]).format(n=caller.name, p=spoken),
+            keep=(caller.name, spoken),
         )
     else:
+        spoken = _spoken_phone(rng, caller.phone)
         conv.user(
             pick_phrase
-            + rng.choice([" Name's {n}, {p}.", " It's {n}, my number is {p}."]).format(
-                n=caller.name, p=_spoken_phone(rng, caller.phone)
-            )
+            + rng.choice([" Name's {n}, {p}.", " It's {n}, my number is {p}."]).format(n=caller.name, p=spoken),
+            keep=(*pick_keep, caller.name, spoken),
         )
     conv.call("book_appointment", booking, {"status": "confirmed", "appointment_id": appointment_id}, "book")
     conv.reply(
@@ -218,7 +224,8 @@ def _existing(
     _, day = _date_phrase(rng, today, business)
     slot = rng.choice(_slots(rng, business, day))
     appointment_id = f"A{rng.randrange(1000, 10000)}"
-    conv.user(rng.choice(opener).format(p=_spoken_phone(rng, caller.phone)))
+    spoken = _spoken_phone(rng, caller.phone)
+    conv.user(rng.choice(opener).format(p=spoken), keep=(spoken,))
     conv.call(
         "find_appointment",
         {"phone": caller.phone},
@@ -255,10 +262,11 @@ def _reschedule(rng: random.Random, conv: Conversation, business: Business, call
     )
     phrase, new_day = _date_phrase(rng, today, business)
     new_slot = rng.choice(_slots(rng, business, new_day))
-    text = rng.choice(["Could we do {d} at {t}?", "{d}, {t} please.", "Move it to {d} at {t}."]).format(
-        d=phrase, t=_spoken_time(rng, new_slot)
+    spoken_time = _spoken_time(rng, new_slot)
+    text = rng.choice(["Could you move it to {t} {d}?", "{d}, {t} please.", "Move it to {t} {d}."]).format(
+        d=phrase, t=spoken_time
     )
-    conv.user(text[0].upper() + text[1:])
+    conv.user(text[0].upper() + text[1:], keep=(phrase, spoken_time))
     new_start = f"{new_day.isoformat()}T{new_slot}"
     conv.call(
         "reschedule_appointment",
@@ -286,7 +294,7 @@ def _cancel(rng: random.Random, conv: Conversation, business: Business, caller: 
         f"I have a {service} on {WEEKDAYS[day.weekday()]} at {_clock(start[11:])}. Do you want me to cancel it?"
     )
     if rng.random() < 0.3:
-        conv.user(rng.choice(["Actually, never mind, keep it.", "Hmm, no, I'll keep it after all."]))
+        conv.user(rng.choice(["Actually, never mind, keep it.", "Hmm, no, I'll keep it after all."]), keep=("keep",))
         conv.reply("No problem, your appointment stays as it is.", kind="keep")
         return
     conv.user(rng.choice(["Yes, please cancel it.", "Yes.", "Yeah, cancel that one."]))
@@ -301,13 +309,15 @@ def _cancel(rng: random.Random, conv: Conversation, business: Business, caller: 
 
 def _message(rng: random.Random, conv: Conversation, business: Business, caller: Caller, today: date) -> None:
     topic = rng.choice(["my invoice", "the estimate you sent", "my last visit", "a question about pricing"])
+    spoken = _spoken_phone(rng, caller.phone)
     conv.user(
         rng.choice(
             [
                 "Can you have {o} call me back about {t}? I'm {n}, {p}.",
                 "I'd like to leave a message for {o} about {t}. {n}, number {p}.",
             ]
-        ).format(o=business.owner, t=topic, n=caller.name, p=_spoken_phone(rng, caller.phone))
+        ).format(o=business.owner, t=topic, n=caller.name, p=spoken),
+        keep=(caller.name, spoken),
     )
     conv.call(
         "take_message",
@@ -339,10 +349,12 @@ def _transfer(rng: random.Random, conv: Conversation, business: Business, caller
 def _faq(rng: random.Random, conv: Conversation, business: Business, caller: Caller, today: date) -> None:
     if rng.random() < 0.5:
         service, _, price = rng.choice(business.services)
-        conv.user(rng.choice(["How much is a {s}?", "What do you charge for a {s}?"]).format(s=service))
+        conv.user(
+            rng.choice(["How much is a {s}?", "What do you charge for a {s}?"]).format(s=service), keep=(service,)
+        )
         conv.reply(f"A {service} is ${price}.", kind="faq", must_include=[str(price)])
         return
-    conv.user(rng.choice(["Are you open on Saturday?", "What are your Saturday hours?"]))
+    conv.user(rng.choice(["Are you open on Saturday?", "What are your Saturday hours?"]), keep=("Saturday",))
     if business.saturday_hours is None:
         conv.reply("We're closed on Saturdays.", kind="faq", must_include=["closed"])
     else:
