@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 import modal
+from score import parse_turn, score_turn, summarize
 
 MODEL = "mistralai/Ministral-3-8B-Instruct-2512-BF16"
 HERE = Path(__file__).parent
@@ -31,8 +32,13 @@ image = (
     # and put them last, behind every package vLLM ships.
     .run_commands(f"python3 -m pip install --no-deps --target /opt/modal_runtime {' '.join(MODAL_RUNTIME)}")
     .env({"HF_HOME": "/mnt/fd/hf", "PYTHONPATH": "/opt/vllm_patches:/opt/nccl_compat:/opt/modal_runtime"})
-    .add_local_file(HERE / "score.py", "/root/score.py")
+    .add_local_python_source("score")
 )
+with image.imports():
+    from transformers import AutoTokenizer
+    from vllm import LLM, SamplingParams
+    from vllm.lora.request import LoRARequest
+
 volume = modal.Volume.from_name("frontdesk", create_if_missing=True, version=2)
 
 
@@ -43,15 +49,6 @@ volume = modal.Volume.from_name("frontdesk", create_if_missing=True, version=2)
     timeout=3600,
 )
 def evaluate(items: list[dict], tag: str, adapter: str | None = None, model: str = MODEL) -> dict:
-    import sys
-
-    from transformers import AutoTokenizer
-    from vllm import LLM, SamplingParams
-    from vllm.lora.request import LoRARequest
-
-    sys.path.insert(0, "/root")
-    from score import parse_turn, score_turn, summarize
-
     tokenizer = AutoTokenizer.from_pretrained(model)
     prompts = [
         tokenizer.apply_chat_template(it["messages"], tools=it["tools"], add_generation_prompt=True, tokenize=True)
