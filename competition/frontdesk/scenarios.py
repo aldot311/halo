@@ -322,7 +322,7 @@ def _cancel(rng: random.Random, conv: Conversation, business: Business, caller: 
 
 
 def _message(rng: random.Random, conv: Conversation, business: Business, caller: Caller, today: date) -> None:
-    topic = rng.choice(["my invoice", "the estimate you sent", "my last visit", "a question about pricing"])
+    topic = rng.choice(["my invoice", "the estimate you sent", "a billing question", "a question about pricing"])
     spoken = _spoken_phone(rng, caller.phone)
     conv.user(
         rng.choice(
