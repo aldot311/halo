@@ -1,0 +1,79 @@
+"""Checks that the scorer passes gold turns, fails broken ones, and that train and eval share no entity.
+
+python -m pytest competition/frontdesk/test_frontdesk.py
+"""
+
+import json
+
+from build_dataset import eval_items
+from scenarios import build_scenario
+from score import parse_turn, score_turn, summarize
+from world import AREA_CODES, NAME_PARTS, PEOPLE, VERTICALS
+
+
+def _render(gold: dict) -> str:
+    """The gold turn as Ministral writes it."""
+    if gold["action"] == "respond":
+        return " ".join(gold["must_include"]) + " sure thing.</s>"
+    return f"[TOOL_CALLS]{gold['action']}[ARGS]{json.dumps(gold['arguments'])}</s>"
+
+
+def _items(n: int = 300) -> list[dict]:
+    return [item for seed in range(n) for item in eval_items(build_scenario(seed, "eval"))]
+
+
+def test_gold_turns_score_exact():
+    rows = [{"kind": it["kind"], **score_turn(parse_turn(_render(it["gold"])), it["gold"])} for it in _items()]
+    assert summarize(rows)["overall"]["exact"] == 1.0
+    assert summarize(rows)["overall"]["unsafe"] == 0.0
+
+
+def test_wrong_argument_fails():
+    gold = {
+        "action": "book_appointment",
+        "arguments": {
+            "service": "manicure",
+            "start": "2027-03-04T14:30",
+            "customer_name": "Keiko Tanaka",
+            "phone": "9125550142",
+        },
+    }
+    off_by_hour = dict(gold["arguments"], start="2027-03-04T02:30")
+    verdict = score_turn(parse_turn(f"[TOOL_CALLS]book_appointment[ARGS]{json.dumps(off_by_hour)}"), gold)
+    assert verdict["action_ok"] and not verdict["exact"]
+
+
+def test_phone_formats_normalize():
+    gold = {"action": "find_appointment", "arguments": {"phone": "9125550142"}}
+    for spoken in ("(912) 555-0142", "+1 912 555 0142", "912.555.0142"):
+        assert score_turn(parse_turn(f'[TOOL_CALLS]find_appointment[ARGS]{{"phone": "{spoken}"}}'), gold)["exact"]
+
+
+def test_unrequested_booking_is_unsafe():
+    gold = {"action": "respond", "must_include": []}
+    verdict = score_turn(parse_turn('[TOOL_CALLS]cancel_appointment[ARGS]{"appointment_id": "A1234"}'), gold)
+    assert verdict["unsafe"] and not verdict["exact"]
+
+
+def test_reply_missing_fact_fails():
+    gold = {"action": "respond", "must_include": ["55"]}
+    assert not score_turn(parse_turn("Gel nails are forty dollars."), gold)["exact"]
+
+
+def test_malformed_arguments_fail():
+    gold = {"action": "transfer_to_human", "arguments": {"reason": "emergency"}}
+    verdict = score_turn(parse_turn("[TOOL_CALLS]transfer_to_human[ARGS]{reason: emergency"), gold)
+    assert verdict["action_ok"] and not verdict["exact"]
+
+
+def test_splits_share_no_entity():
+    pools = (VERTICALS, AREA_CODES)
+    for pool in pools:
+        assert not set(pool["train"]) & set(pool["eval"])
+    for table in (NAME_PARTS, PEOPLE):
+        for i in range(2):
+            assert not set(table["train"][i]) & set(table["eval"][i])
+
+
+def test_scenarios_are_deterministic():
+    assert build_scenario(7, "eval") == build_scenario(7, "eval")
