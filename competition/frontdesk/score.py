@@ -7,7 +7,7 @@ import json
 import re
 from collections import defaultdict
 
-TOOL_CALL = re.compile(r"\[TOOL_CALLS\]\s*([A-Za-z_][\w]*)\s*\[ARGS\]")
+TOOL_CALL = re.compile(r"\[TOOL_CALLS\]\s*([A-Za-z_][\w]*)\s*(?:\[CALL_ID\]\s*\w+\s*)?\[ARGS\]")
 STATE_CHANGING = {"book_appointment", "reschedule_appointment", "cancel_appointment"}
 STRICT_ARGS = {
     "check_availability": ("service", "date"),

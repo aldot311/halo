@@ -97,3 +97,19 @@ def test_rewrite_check_keeps_gold_spans():
     assert not is_valid(original, "Hey, could I get a haircut on Friday? Maria Lopez, 512-555-0142.", keep)
     assert not is_valid(original, "Haircut tomorrow at 3 please, Maria Lopez, 512-555-0142.", keep)
     assert not is_valid(original, "Haircut tomorrow,\nMaria Lopez, 512-555-0142.", keep)
+
+
+def test_tool_messages_pair_by_call_id():
+    for seed in range(50):
+        messages = build_scenario(seed, "train")["messages"]
+        for m, result in zip(messages, messages[1:], strict=False):
+            if m.get("tool_calls"):
+                call_id = m["tool_calls"][0]["id"]
+                assert len(call_id) == 9 and call_id.isalnum()
+                assert result["role"] == "tool" and result["tool_call_id"] == call_id
+
+
+def test_call_id_between_name_and_args_parses():
+    parsed = parse_turn('[TOOL_CALLS]cancel_appointment[CALL_ID]a1b2c3d4e[ARGS]{"appointment_id": "A-7"}</s>')
+    assert parsed == parse_turn('[TOOL_CALLS]cancel_appointment[ARGS]{"appointment_id": "A-7"}</s>')
+    assert parsed["action"] == "cancel_appointment"

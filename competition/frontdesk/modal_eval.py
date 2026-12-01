@@ -51,9 +51,13 @@ volume = modal.Volume.from_name("frontdesk", create_if_missing=True, version=2)
 def evaluate(items: list[dict], tag: str, adapter: str | None = None, model: str = MODEL) -> dict:
     tokenizer = AutoTokenizer.from_pretrained(model)
     prompts = [
-        tokenizer.apply_chat_template(it["messages"], tools=it["tools"], add_generation_prompt=True, tokenize=True)
+        tokenizer.apply_chat_template(
+            it["messages"], tools=it["tools"], add_generation_prompt=True, tokenize=True, return_dict=True
+        )["input_ids"]
         for it in items
     ]
+    if not all(isinstance(t, int) for t in prompts[0]):
+        raise TypeError(f"chat template returned {type(prompts[0][0]).__name__} ids, expected int")
     llm = LLM(
         model=model,
         max_model_len=8192,

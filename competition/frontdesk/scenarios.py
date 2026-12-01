@@ -5,6 +5,7 @@ turn and the action that turn must take (a tool call with its exact arguments, o
 Training uses the conversation; the eval cuts it at each checkpoint and scores the model's next turn.
 """
 
+import hashlib
 import json
 import random
 from datetime import date, timedelta
@@ -75,7 +76,8 @@ def _list_times(times: list[str]) -> str:
 class Conversation:
     """Builds the message list and records a checkpoint at each assistant decision."""
 
-    def __init__(self, business: Business, today: date):
+    def __init__(self, business: Business, today: date, key: str):
+        self.key = key
         self.messages = [{"role": "system", "content": system_prompt(business, today)}]
         self.checkpoints = []
 
@@ -98,14 +100,18 @@ class Conversation:
         self.checkpoints.append(
             {"turn": len(self.messages), "kind": kind, "gold": {"action": name, "arguments": arguments}}
         )
+        # Mistral's tokenizer requires a 9-character alphanumeric id pairing each call with its result.
+        call_id = hashlib.sha1(f"{self.key}-{len(self.messages)}".encode()).hexdigest()[:9]
         self.messages.append(
             {
                 "role": "assistant",
                 "content": "",
-                "tool_calls": [{"type": "function", "function": {"name": name, "arguments": arguments}}],
+                "tool_calls": [
+                    {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
+                ],
             }
         )
-        self.messages.append({"role": "tool", "name": name, "content": json.dumps(result)})
+        self.messages.append({"role": "tool", "tool_call_id": call_id, "name": name, "content": json.dumps(result)})
 
 
 def _book(rng: random.Random, conv: Conversation, business: Business, caller: Caller, today: date) -> None:
@@ -261,12 +267,20 @@ def _reschedule(rng: random.Random, conv: Conversation, business: Business, call
         f"I see your {service} on {WEEKDAYS[old_day.weekday()]} at {_clock(start[11:])}. When would you like to move it to?"
     )
     phrase, new_day = _date_phrase(rng, today, business)
-    new_slot = rng.choice(_slots(rng, business, new_day))
+    times = _slots(rng, business, new_day)
+    new_slot = rng.choice(times)
     spoken_time = _spoken_time(rng, new_slot)
     text = rng.choice(["Could you move it to {t} {d}?", "{d}, {t} please.", "Move it to {t} {d}."]).format(
         d=phrase, t=spoken_time
     )
     conv.user(text[0].upper() + text[1:], keep=(phrase, spoken_time))
+    # The prompt's rule covers a moved time too: the new slot is checked before it is taken.
+    conv.call(
+        "check_availability",
+        {"service": service, "date": new_day.isoformat()},
+        {"date": new_day.isoformat(), "available": times},
+        "check_availability",
+    )
     new_start = f"{new_day.isoformat()}T{new_slot}"
     conv.call(
         "reschedule_appointment",
@@ -379,7 +393,7 @@ def build_scenario(seed: int, split: str) -> dict:
     today = date(2027, 1, 4) + timedelta(days=rng.randrange(0, 330))
     names = sorted(FLOWS)
     flow = rng.choices(names, weights=[FLOWS[n][1] for n in names])[0]
-    conv = Conversation(business, today)
+    conv = Conversation(business, today, f"{split}-{seed}")
     FLOWS[flow][0](rng, conv, business, caller, today)
     return {
         "id": f"{split}-{seed}",
