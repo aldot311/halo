@@ -1,0 +1,54 @@
+# SFT — Ministral 3 8B LoRA on the synthetic front-desk tool-calling set, one H100.
+# Launch (inside the Halo image, from /workspace):
+#   python scripts/training/sft.py <this config> --output_dir=<dir>
+# The dataset path is filled in by modal_train.py, which uploads train.jsonl to the volume first.
+
+# --- Model ---
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+use_liger_kernel: false               # Liger has no applier for this class
+
+# --- Dataset ---
+dataset:
+- /mnt/fd/data/train.jsonl
+conversation_field: messages
+tools_field: tools
+test_size: 0.02
+
+# --- LoRA ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+# The language model's projections only, as the shipped Ministral 3 LoRA recipe targets them.
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Training ---
+per_device_train_batch_size: 8
+per_device_eval_batch_size: 8
+gradient_accumulation_steps: 2        # 16 conversations per step
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 16
+seed: 0
+
+# --- Sequence length ---
+max_length: 4096
+packing: false
+
+# --- Output ---
+eval_strategy: steps
+eval_steps: 100
+save_strategy: epoch
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 5
+logging_first_step: true
+report_to: none
+
+# --- Completion masking ---
+# [/INST] precedes every assistant turn that answers a caller; a turn that follows a tool result opens after
+# [/TOOL_RESULTS] and is not trained (the data puts every state-changing call right after a caller's turn).
+assistant_message_template: "[/INST]"
