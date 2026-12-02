@@ -8,6 +8,7 @@ so a call reads as `[TOOL_CALLS]name[ARGS]{...}`, exactly as training writes it.
 """
 
 import json
+from importlib import metadata
 from pathlib import Path
 
 import modal
@@ -78,7 +79,8 @@ def evaluate(items: list[dict], tag: str, adapter: str | None = None, model: str
         verdict = score_turn(parse_turn(text), it["gold"])
         rows.append({"id": it["id"], "kind": it["kind"], "output": text, "gold": it["gold"], **verdict})
 
-    result = {"tag": tag, "model": model, "adapter": adapter, "summary": summarize(rows)}
+    versions = {p: metadata.version(p) for p in ("vllm", "torch", "transformers", "mistral_common")}
+    result = {"tag": tag, "model": model, "adapter": adapter, "versions": versions, "summary": summarize(rows)}
     out_dir = Path("/mnt/fd/eval") / tag
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "predictions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
