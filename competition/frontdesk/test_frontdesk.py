@@ -119,3 +119,15 @@ def test_rewrite_check_accepts_typographic_apostrophes():
     rewritten = normalize("Oh, eleven o’clock suits me fine.")
     assert is_valid("eleven o'clock works.", rewritten, ["eleven o'clock"])
     assert not is_valid("eleven o'clock works.", normalize("Oh, twelve o’clock suits me."), ["eleven o'clock"])
+
+
+def test_reschedule_follows_a_caller_confirmation():
+    found = 0
+    for seed in range(200):
+        messages = build_scenario(seed, "train")["messages"]
+        for i, m in enumerate(messages):
+            if m.get("tool_calls") and m["tool_calls"][0]["function"]["name"] == "reschedule_appointment":
+                assert messages[i - 1]["role"] == "user"
+                assert messages[i - 2]["role"] == "assistant" and "?" in messages[i - 2]["content"]
+                found += 1
+    assert found > 0

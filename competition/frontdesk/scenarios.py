@@ -284,13 +284,20 @@ def _reschedule(rng: random.Random, conv: Conversation, business: Business, call
         "check_availability",
     )
     new_start = f"{new_day.isoformat()}T{new_slot}"
+    when = f"{WEEKDAYS[new_day.weekday()]} at {_clock(new_slot)}"
+    conv.reply(
+        rng.choice(
+            ["{w} is open. Shall I move your {s} there?", "Good news, {w} is free. Want me to move it?"]
+        ).format(w=when, s=service)
+    )
+    conv.user(rng.choice(["Yes, please.", "Yes.", "Yeah, go ahead.", "Please do."]))
     conv.call(
         "reschedule_appointment",
         {"appointment_id": appointment_id, "new_start": new_start},
         {"status": "rescheduled", "appointment_id": appointment_id, "start": new_start},
         "reschedule",
     )
-    conv.reply(f"Done. Your {service} is now {WEEKDAYS[new_day.weekday()]} at {_clock(new_slot)}.")
+    conv.reply(f"Done. Your {service} is now {when}.")
 
 
 def _cancel(rng: random.Random, conv: Conversation, business: Business, caller: Caller, today: date) -> None:

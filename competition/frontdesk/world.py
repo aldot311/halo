@@ -195,7 +195,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "reschedule_appointment",
-            "description": "Move an existing appointment to a new start time.",
+            "description": "Move an existing appointment to a new start time. Only after the caller confirms.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -316,7 +316,8 @@ def system_prompt(business: Business, today: date) -> str:
         "Rules:\n"
         "- Check availability before offering or booking a time, and only book a time the check returned.\n"
         "- Never book without the caller's full name and phone number.\n"
-        "- Cancel only after the caller confirms which appointment to cancel.\n"
+        "- Cancel only after the caller confirms which appointment to cancel, and move one only after the caller "
+        "confirms the new time.\n"
         "- Transfer to a human at once for emergencies, complaints, or when the caller asks for a person.\n"
         "- Tool arguments use YYYY-MM-DD dates, 24-hour HH:MM times and 10-digit phone numbers.\n"
         "- Keep replies short: this is a phone call."
