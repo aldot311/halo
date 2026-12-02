@@ -6,7 +6,7 @@ python -m pytest competition/frontdesk/test_frontdesk.py
 import json
 
 from build_dataset import eval_items, finalize
-from rewrite import is_valid
+from rewrite import is_valid, normalize
 from scenarios import build_scenario
 from score import parse_turn, score_turn, summarize
 from world import AREA_CODES, NAME_PARTS, PEOPLE, VERTICALS
@@ -113,3 +113,9 @@ def test_call_id_between_name_and_args_parses():
     parsed = parse_turn('[TOOL_CALLS]cancel_appointment[CALL_ID]a1b2c3d4e[ARGS]{"appointment_id": "A-7"}</s>')
     assert parsed == parse_turn('[TOOL_CALLS]cancel_appointment[ARGS]{"appointment_id": "A-7"}</s>')
     assert parsed["action"] == "cancel_appointment"
+
+
+def test_rewrite_check_accepts_typographic_apostrophes():
+    rewritten = normalize("Oh, eleven o’clock suits me fine.")
+    assert is_valid("eleven o'clock works.", rewritten, ["eleven o'clock"])
+    assert not is_valid("eleven o'clock works.", normalize("Oh, twelve o’clock suits me."), ["eleven o'clock"])

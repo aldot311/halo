@@ -83,7 +83,9 @@ class Conversation:
 
     def user(self, text: str, keep: tuple[str, ...] = ()) -> None:
         """`keep` lists the spans a rewrite must leave verbatim: they decide the turn's gold action."""
-        self.messages.append({"role": "user", "content": text, "keep": [k for k in keep if k]})
+        # "on Friday" anchors as "Friday": a rewrite may drop the preposition without changing the date.
+        spans = [k.removeprefix("on ") for k in keep if k]
+        self.messages.append({"role": "user", "content": text, "keep": spans})
 
     def reply(self, text: str, kind: str | None = None, must_include: list[str] | None = None) -> None:
         if kind is not None:

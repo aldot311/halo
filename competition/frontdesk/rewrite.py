@@ -11,7 +11,10 @@ rows are {id, turn, text}; rerunning skips conversations already in the file.
 import argparse
 import json
 import os
+import random
 import re
+import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -52,6 +55,11 @@ def _digits(text: str) -> set[str]:
     return set(re.findall(r"\d+", text))
 
 
+def normalize(text: str) -> str:
+    """Folds typographic quotes to ASCII so a kept span like "o'clock" matches the model's "o’clock"."""
+    return text.translate(str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'})).strip()
+
+
 def is_valid(original: str, rewritten: str, keep: list[str]) -> bool:
     if not isinstance(rewritten, str) or not rewritten.strip() or "\n" in rewritten:
         return False
@@ -76,8 +84,15 @@ def _chat(base_url: str, model: str, key: str, prompt: str) -> str:
         data=body,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return json.loads(response.read())["choices"][0]["message"]["content"]
+    for attempt in range(8):
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return json.loads(response.read())["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as error:
+            if error.code != 429 and error.code < 500 or attempt == 7:
+                raise
+            time.sleep(min(60, 2**attempt) + random.random())
+    raise AssertionError("unreachable")
 
 
 def rewrite_scenario(seed: int, split: str, base_url: str, model: str, key: str) -> list[dict]:
@@ -91,9 +106,9 @@ def rewrite_scenario(seed: int, split: str, base_url: str, model: str, key: str)
     if len(reply) != len(turns):
         return []
     return [
-        {"id": scenario["id"], "turn": i, "text": new.strip()}
+        {"id": scenario["id"], "turn": i, "text": normalize(new)}
         for (i, m), new in zip(turns, reply, strict=True)
-        if is_valid(m["content"], new, m["keep"])
+        if isinstance(new, str) and is_valid(m["content"], normalize(new), m["keep"])
     ]
 
 
