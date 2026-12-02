@@ -10,6 +10,7 @@ import argparse
 import json
 from pathlib import Path
 
+from overlap import NEAR_DUPLICATE, caller_lines, find_overlaps
 from scenarios import build_scenario
 
 
@@ -54,9 +55,20 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     rewrites = load_rewrites(args.rewrites)
 
+    evals = [finalize(build_scenario(seed, "eval"), rewrites) for seed in range(args.eval)]
+    n_items = 0
+    with (args.out / "eval.jsonl").open("w") as f:
+        for scenario in evals:
+            for item in eval_items(scenario):
+                f.write(json.dumps(item) + "\n")
+                n_items += 1
+
+    # A train conversation holding a near duplicate of any eval caller line is dropped, so the eval stays as scored.
+    trains = [finalize(build_scenario(seed, "train"), rewrites) for seed in range(args.train)]
+    near = {t for t, _, _ in find_overlaps(caller_lines(evals), caller_lines(trains), NEAR_DUPLICATE)}
+    kept = [s for s in trains if not caller_lines([s]) & near]
     with (args.out / "train.jsonl").open("w") as f:
-        for seed in range(args.train):
-            s = finalize(build_scenario(seed, "train"), rewrites)
+        for s in kept:
             # Arguments go out as JSON text so every row's tool_calls share one Arrow schema.
             for m in s["messages"]:
                 for call in m.get("tool_calls", []):
@@ -72,13 +84,10 @@ def main() -> None:
                 )
                 + "\n"
             )
-    n_items = 0
-    with (args.out / "eval.jsonl").open("w") as f:
-        for seed in range(args.eval):
-            for item in eval_items(finalize(build_scenario(seed, "eval"), rewrites)):
-                f.write(json.dumps(item) + "\n")
-                n_items += 1
-    print(f"{args.train} train conversations, {n_items} eval checkpoints from {args.eval} conversations")  # noqa: T201
+    print(  # noqa: T201
+        f"{len(kept)} train conversations ({args.train - len(kept)} dropped as near duplicates of eval lines), "
+        f"{n_items} eval checkpoints from {args.eval} conversations"
+    )
 
 
 if __name__ == "__main__":

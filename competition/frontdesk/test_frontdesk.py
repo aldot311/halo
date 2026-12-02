@@ -6,6 +6,7 @@ python -m pytest competition/frontdesk/test_frontdesk.py
 import json
 
 from build_dataset import eval_items, finalize
+from overlap import NEAR_DUPLICATE, find_overlaps
 from rewrite import is_valid, normalize
 from scenarios import build_scenario
 from score import parse_turn, score_turn, summarize
@@ -131,3 +132,10 @@ def test_reschedule_follows_a_caller_confirmation():
                 assert messages[i - 2]["role"] == "assistant" and "?" in messages[i - 2]["content"]
                 found += 1
     assert found > 0
+
+
+def test_near_duplicates_are_found_across_punctuation():
+    train = {"Eh, scratch that, just keep it, I guess.", "I need to book a haircut for Tuesday morning."}
+    evals = {"Eh, scratch that—just keep it, I guess.", "Could I move my plumbing visit to Friday?"}
+    hits = find_overlaps(train, evals, NEAR_DUPLICATE)
+    assert [h[0] for h in hits] == ["Eh, scratch that—just keep it, I guess."]

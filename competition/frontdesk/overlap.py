@@ -18,7 +18,10 @@ def _trigrams(text: str) -> set[tuple[str, ...]]:
     return {tuple(words[i : i + 3]) for i in range(len(words) - 2)}
 
 
-def _caller_lines(rows: list[dict]) -> set[str]:
+NEAR_DUPLICATE = 0.8
+
+
+def caller_lines(rows: list[dict]) -> set[str]:
     return {
         m["content"] for r in rows for m in r["messages"] if m["role"] == "user" and len(m["content"].split()) >= 4
     }
@@ -43,10 +46,10 @@ def find_overlaps(train_lines: set[str], eval_lines: set[str], threshold: float)
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--threshold", type=float, default=0.8)
+    parser.add_argument("--threshold", type=float, default=NEAR_DUPLICATE)
     args = parser.parse_args()
     read = lambda name: [json.loads(x) for x in (args.data / name).read_text().splitlines()]  # noqa: E731
-    train, evals = _caller_lines(read("train.jsonl")), _caller_lines(read("eval.jsonl"))
+    train, evals = caller_lines(read("train.jsonl")), caller_lines(read("eval.jsonl"))
     hits = find_overlaps(train, evals, args.threshold)
     print(f"{len(hits)} of {len(evals)} eval caller lines have a train near duplicate (>= {args.threshold})")  # noqa: T201
     for line, match, score in hits[:10]:
