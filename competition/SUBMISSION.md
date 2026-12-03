@@ -42,7 +42,7 @@ One GPU, measured on an H100, about 4 minutes inside Halo's vLLM image. Without 
 
 ## Limits
 
-All calls are synthetic text, so nothing here tests phone audio or speech-to-text errors. Most of the fresh-set gain is one call type, a caller running late (0% to 83%); without it base scores 60.0% and the adapter 57.5% to 58.8%. The fresh set was looked at after each of three training rounds, though its call types never entered training. The adapter still books with only a first name, invents a phone number in about half of cancellations where the caller gives none, accepts 9-digit phone numbers, and books after closing or on a past date most of the time. Replies that follow a tool result are not trained.
+All calls are synthetic text, so nothing here tests phone audio or speech-to-text errors. Most of the fresh-set gain is one call type, a caller running late (0% to 83%); without it base scores 60.0% and the adapter 57.5% to 58.8%. The fresh set was looked at after each of three training rounds, though its call types never entered training. The adapter still books with only a first name, invents a phone number in about half of cancellations where the caller gives none, accepts 9-digit phone numbers, and, asked for a time after closing or a past date, usually looks it up instead of saying no. Replies that follow a tool result are not trained.
 
 ## Acknowledgment
 
