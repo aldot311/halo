@@ -6,7 +6,7 @@ python -m pytest competition/frontdesk/test_frontdesk.py
 import json
 import re
 
-from anchor import to_message
+from anchor import _first_user, to_message
 from build_dataset import eval_items, finalize
 from hard_eval import FLOWS, FRESH, build_hard
 from overlap import NEAR_DUPLICATE, find_overlaps
@@ -254,3 +254,12 @@ def test_anchor_reply_becomes_a_training_message():
     assert to_message("Sure, here is a poem.</s>", "g")["content"] == "Sure, here is a poem."
     assert to_message("Sure, here is a poem that never", "g") is None
     assert to_message('[TOOL_CALLS]get_news[ARGS]{"country": </s>', "g") is None
+
+
+def test_anchor_prompt_is_only_the_first_user_turn():
+    chat = "USER: Find the 34th Fibonacci number.\n\nASSISTANT: 5702887. <|endoftext|>\n\nUSER: How?"
+    assert _first_user(chat) == "Find the 34th Fibonacci number."
+    assert (
+        _first_user("USER: Hi there friend\nsecond line\n\n\nASSISTANT: <functioncall> {}")
+        == "Hi there friend\nsecond line"
+    )

@@ -35,6 +35,15 @@ def _functions(system: str) -> list[dict]:
     return specs
 
 
+def _required_lists(schema) -> bool:
+    """Whether every `required` in a parameter schema is a list, as the chat template's schema check demands."""
+    if isinstance(schema, dict):
+        if "required" in schema and not isinstance(schema["required"], list):
+            return False
+        return all(_required_lists(v) for v in schema.values())
+    return all(_required_lists(v) for v in schema) if isinstance(schema, list) else True
+
+
 def _skip(text: str, i: int) -> int:
     while i < len(text) and text[i].isspace():
         i += 1
@@ -42,7 +51,7 @@ def _skip(text: str, i: int) -> int:
 
 
 def _first_user(chat: str) -> str | None:
-    match = re.match(r"USER: (.*?)(?:\n\n\n|$)", chat, re.DOTALL)
+    match = re.match(r"USER: (.*?)(?=\n+(?:ASSISTANT|FUNCTION RESPONSE):|$)", chat, re.DOTALL)
     return match.group(1).strip() if match else None
 
 
@@ -56,6 +65,8 @@ def prepare(glaive: Path, n: int, protect: list[Path], out: Path) -> None:
         has_tools = "{" in row["system"]
         functions = _functions(row["system"]) if has_tools else []
         if has_tools and not (functions and all(isinstance(f, dict) and "name" in f for f in functions)):
+            continue
+        if not _required_lists(functions) or not all(isinstance(f.get("parameters", {}), dict) for f in functions):
             continue
         candidates.append({"id": f"glaive-{index}", "user": user, "functions": functions})
     rng = random.Random("anchor")
