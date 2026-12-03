@@ -19,6 +19,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from hard_eval import build_hard
 from scenarios import build_scenario
 
 # Disjoint persona pools keep train and eval phrasing from converging on one voice.
@@ -37,6 +38,12 @@ PERSONAS = {
         "a chatty neighbor type who adds small talk",
         "a non-native English speaker with simple, slightly formal wording",
     ],
+}
+PERSONAS["hard"] = PERSONAS["eval"]
+BUILDERS = {
+    "train": lambda s: build_scenario(s, "train"),
+    "eval": lambda s: build_scenario(s, "eval"),
+    "hard": build_hard,
 }
 
 PROMPT = """You rewrite the caller's lines of a phone call to a {vertical} so they sound like a real person: {persona}.
@@ -96,7 +103,7 @@ def _chat(base_url: str, model: str, key: str, prompt: str) -> str:
 
 
 def rewrite_scenario(seed: int, split: str, base_url: str, model: str, key: str) -> list[dict]:
-    scenario = build_scenario(seed, split)
+    scenario = BUILDERS[split](seed)
     turns = [(i, m) for i, m in enumerate(scenario["messages"]) if m["role"] == "user"]
     persona = PERSONAS[split][seed % len(PERSONAS[split])]
     lines = json.dumps([{"line": m["content"], "keep": m["keep"]} for _, m in turns], indent=1)
@@ -114,7 +121,7 @@ def rewrite_scenario(seed: int, split: str, base_url: str, model: str, key: str)
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--split", choices=["train", "eval"], required=True)
+    parser.add_argument("--split", choices=sorted(BUILDERS), required=True)
     parser.add_argument("--n", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--base-url", required=True)

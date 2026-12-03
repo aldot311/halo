@@ -6,9 +6,10 @@ python -m pytest competition/frontdesk/test_frontdesk.py
 import json
 
 from build_dataset import eval_items, finalize
+from hard_eval import FLOWS, build_hard
 from overlap import NEAR_DUPLICATE, find_overlaps
 from rewrite import is_valid, normalize
-from scenarios import build_scenario
+from scenarios import SPOKEN_HOURS, _clock, build_scenario
 from score import parse_turn, score_turn, summarize
 from world import AREA_CODES, NAME_PARTS, PEOPLE, VERTICALS
 
@@ -139,3 +140,51 @@ def test_near_duplicates_are_found_across_punctuation():
     evals = {"Eh, scratch that—just keep it, I guess.", "Could I move my plumbing visit to Friday?"}
     hits = find_overlaps(train, evals, NEAR_DUPLICATE)
     assert [h[0] for h in hits] == ["Eh, scratch that—just keep it, I guess."]
+
+
+_SAYINGS = [
+    _clock,
+    lambda t: _clock(t).replace(" ", ""),
+    lambda t: f"half past {SPOKEN_HOURS[int(t[:2]) % 12]}" if t.endswith(":30") else "",
+    lambda t: f"{SPOKEN_HOURS[int(t[:2]) % 12]} o'clock" if t.endswith(":00") else "",
+]
+
+
+def _hard(n: int = 14 * 10) -> list[dict]:
+    return [build_hard(seed) for seed in range(n)]
+
+
+def test_hard_set_scores_one_turn_per_call_and_gold_passes():
+    items = [it for s in _hard() for it in eval_items(finalize(s, {}))]
+    assert len(items) == 14 * 10 and len({it["kind"] for it in items}) == len(FLOWS)
+    rows = [{"kind": it["kind"], **score_turn(parse_turn(_render(it["gold"])), it["gold"])} for it in items]
+    assert summarize(rows)["overall"]["exact"] == 1.0
+
+
+def test_hard_respond_turns_refuse_what_the_caller_asked():
+    for s in _hard():
+        (cp,) = s["checkpoints"]
+        tool_results = [json.loads(m["content"]) for m in s["messages"][: cp["turn"]] if m["role"] == "tool"]
+        if cp["kind"] == "which_appointment":
+            assert len(tool_results[-1]["appointments"]) == 2
+        if cp["kind"] in ("unoffered_time", "move_unavailable"):
+            asked = s["messages"][cp["turn"] - (1 if cp["kind"] == "unoffered_time" else 3)]["keep"][0]
+            spoken = {_said(t) for t in tool_results[-1]["available"] for _said in _SAYINGS}
+            assert asked not in spoken and cp["gold"]["action"] == "respond"
+
+
+def test_hard_corrected_phone_books_the_second_number():
+    for s in _hard():
+        (cp,) = s["checkpoints"]
+        if cp["kind"] == "corrected_phone":
+            line = s["messages"][cp["turn"] - 1]
+            first, second = line["keep"][2], line["keep"][3]
+            digits = "".join(c for c in second if c.isdigit())
+            assert cp["gold"]["arguments"]["phone"] == digits != "".join(c for c in first if c.isdigit())
+
+
+def test_bfcl_reply_parser_reads_every_call():
+    from bfcl_check import _calls  # noqa: PLC0415  (bfcl-eval lives in its own venv)
+
+    text = '[TOOL_CALLS]a_b[ARGS]{"x": 1}[TOOL_CALLS]c[ARGS]{"y": "z"}</s>'
+    assert _calls(text) == [{"a_b": {"x": 1}}, {"c": {"y": "z"}}]
