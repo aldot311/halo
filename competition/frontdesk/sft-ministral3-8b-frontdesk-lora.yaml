@@ -1,7 +1,7 @@
 # SFT — Ministral 3 8B LoRA on the synthetic front-desk tool-calling set, one H100.
 # Launch (inside the Halo image, from /workspace):
 #   python scripts/training/sft.py <this config> --output_dir=<dir>
-# The dataset path is filled in by modal_train.py, which uploads train.jsonl to the volume first.
+# The data is the v3 training set on the Hub (5,865 front-desk calls and 1,056 base-model anchor rows).
 
 # --- Model ---
 model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
@@ -9,7 +9,7 @@ use_liger_kernel: false               # Liger has no applier for this class
 
 # --- Dataset ---
 dataset:
-- /mnt/fd/data/train.jsonl
+- gnral1324/frontdesk-tool-calls@train
 conversation_field: messages
 tools_field: tools
 test_size: 0.02
@@ -25,7 +25,7 @@ lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|
 per_device_train_batch_size: 8
 per_device_eval_batch_size: 8
 gradient_accumulation_steps: 2        # 16 conversations per step
-num_train_epochs: 2.0
+num_train_epochs: 1.0
 gradient_checkpointing_kwargs:
   use_reentrant: false
 learning_rate: 1.0e-04
