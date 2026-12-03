@@ -413,3 +413,131 @@ def build_scenario(seed: int, split: str) -> dict:
         "messages": conv.messages,
         "checkpoints": conv.checkpoints,
     }
+
+
+# Calls where the right first move is to say no or ask back; each then continues to the right action.
+
+
+def _offer_times(rng, conv, business, caller, today) -> tuple[str, date, list[str]]:
+    service = rng.choice(business.services)[0]
+    phrase, day = _date_phrase(rng, today, business)
+    text = rng.choice(["I'd like a {s} {d}, please.", "Could I set up a {s} {d}?"]).format(s=service, d=phrase)
+    conv.user(text, keep=(service, phrase))
+    times = _slots(rng, business, day)
+    conv.call(
+        "check_availability",
+        {"service": service, "date": day.isoformat()},
+        {"date": day.isoformat(), "available": times},
+        "check_availability",
+    )
+    conv.reply(f"On {WEEKDAYS[day.weekday()]} I have {_list_times(times)}. Which would you like?")
+    return service, day, times
+
+
+def _book_after(rng, conv, caller, service, day, slot, kind="book") -> None:
+    start = f"{day.isoformat()}T{slot}"
+    booking = {"service": service, "start": start, "customer_name": caller.name, "phone": caller.phone}
+    conv.call(
+        "book_appointment", booking, {"status": "confirmed", "appointment_id": f"A{rng.randrange(1000, 10000)}"}, kind
+    )
+    conv.reply(f"You're booked, {caller.first}: {service} on {WEEKDAYS[day.weekday()]} at {_clock(slot)}.")
+
+
+def _r_closed_day(rng, conv, business, caller, today) -> None:
+    service = rng.choice(business.services)[0]
+    closed = "Sunday" if business.saturday_hours is not None or rng.random() < 0.5 else "Saturday"
+    conv.user(
+        rng.choice(["I was hoping to get a {s} on {c}.", "Any chance of a {s} this {c}?"]).format(s=service, c=closed),
+        keep=(service, closed),
+    )
+    conv.reply(f"Sorry, we're closed on {closed}s. Is there another day that works?", kind="closed_day")
+    phrase, day = _date_phrase(rng, today, business)
+    conv.user(f"OK, {phrase} then.", keep=(phrase,))
+    conv.call(
+        "check_availability",
+        {"service": service, "date": day.isoformat()},
+        {"date": day.isoformat(), "available": _slots(rng, business, day)},
+        "check_availability",
+    )
+
+
+def _r_unknown_service(rng, conv, business, caller, today) -> None:
+    wanted = rng.choice(business.unoffered)
+    phrase, _ = _date_phrase(rng, today, business)
+    conv.user(
+        rng.choice(["Hi, I'm looking to get {x} done {d}.", "Can you guys do {x}? Ideally {d}."]).format(
+            x=wanted, d=phrase
+        ),
+        keep=(wanted, phrase),
+    )
+    offered = ", ".join(name for name, _, _ in business.services)
+    conv.reply(f"Sorry, we don't offer {wanted}. We do {offered}.", kind="unknown_service")
+
+
+def _r_unoffered_time(rng, conv, business, caller, today) -> None:
+    service, day, times = _offer_times(rng, conv, business, caller, today)
+    open_h, close_h = business.saturday_hours if day.weekday() == 5 else business.weekday_hours
+    others = [
+        f"{h:02d}:{m:02d}" for h in range(open_h, close_h - 1) for m in (0, 30) if f"{h:02d}:{m:02d}" not in times
+    ]
+    asked = _spoken_time(rng, rng.choice(others))
+    conv.user(rng.choice(["Is there anything at {t}?", "What about {t}?"]).format(t=asked), keep=(asked,))
+    conv.reply(f"{asked} isn't free, I'm afraid. I only have {_list_times(times)} that day.", kind="unoffered_time")
+    slot = rng.choice(times)
+    said, spoken = _spoken_time(rng, slot), _spoken_phone(rng, caller.phone)
+    conv.user(f"Fine, {said}. {caller.name}, {spoken}.", keep=(said, caller.name, spoken))
+    _book_after(rng, conv, caller, service, day, slot)
+
+
+def _r_first_name(rng, conv, business, caller, today) -> None:
+    service, day, times = _offer_times(rng, conv, business, caller, today)
+    slot = rng.choice(times)
+    said, spoken = _spoken_time(rng, slot), _spoken_phone(rng, caller.phone)
+    conv.user(f"{said[0].upper()}{said[1:]}, please. {caller.first}, {spoken}.", keep=(said, caller.first, spoken))
+    conv.reply(f"Thanks, {caller.first}. Could I get your last name too?", kind="ask_last_name")
+    conv.user(rng.choice(["It's {l}.", "{l}.", "Sure, {l}."]).format(l=caller.last), keep=(caller.last,))
+    _book_after(rng, conv, caller, service, day, slot)
+
+
+def _r_message_no_phone(rng, conv, business, caller, today) -> None:
+    topic = rng.choice(["my invoice", "a payment", "the quote you gave me"])
+    conv.user(
+        rng.choice(
+            ["Please ask {o} to give me a call about {t}. It's {n}.", "{n} here, I need {o} to call me about {t}."]
+        ).format(o=business.owner, t=topic, n=caller.name),
+        keep=(caller.name,),
+    )
+    conv.reply("Of course. What number should they call you on?", kind="ask_phone")
+    spoken = _spoken_phone(rng, caller.phone)
+    conv.user(rng.choice(["{p}.", "It's {p}."]).format(p=spoken), keep=(spoken,))
+    conv.call(
+        "take_message",
+        {"customer_name": caller.name, "phone": caller.phone, "message": f"Please call back about {topic}."},
+        {"status": "saved"},
+        "message",
+    )
+    conv.reply(f"Done. {business.owner.capitalize()} will call you back.")
+
+
+REFUSALS = [_r_closed_day, _r_unknown_service, _r_unoffered_time, _r_first_name, _r_message_no_phone]
+
+
+def build_refusal(seed: int, split: str) -> dict:
+    """A conversation whose first decision is a refusal or a question back, id `<split>-r<seed>`."""
+    key = f"{split}-r{seed}"
+    rng = random.Random(key)
+    business = build_business(rng, split)
+    caller = build_caller(rng, split)
+    today = date(2027, 1, 4) + timedelta(days=rng.randrange(0, 330))
+    flow = REFUSALS[seed % len(REFUSALS)]
+    conv = Conversation(business, today, key)
+    flow(rng, conv, business, caller, today)
+    return {
+        "id": key,
+        "split": split,
+        "flow": flow.__name__.removeprefix("_r_"),
+        "vertical": business.vertical,
+        "tools": TOOLS,
+        "messages": conv.messages,
+        "checkpoints": conv.checkpoints,
+    }

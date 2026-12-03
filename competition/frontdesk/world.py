@@ -15,6 +15,7 @@ VERTICALS = {
             "services": [("haircut", 45, 40), ("color", 120, 110), ("blowout", 30, 35), ("beard trim", 20, 18)],
             "emergencies": ["I had an allergic reaction to the dye you used yesterday and my scalp is burning"],
             "owner": "the stylist",
+            "unoffered": ["tattoo removal", "teeth whitening"],
         },
         "dental clinic": {
             "services": [("cleaning", 60, 120), ("filling", 45, 180), ("whitening", 90, 250), ("checkup", 30, 80)],
@@ -23,6 +24,7 @@ VERTICALS = {
                 "my face is really swollen and I'm running a fever from this tooth",
             ],
             "owner": "the dentist",
+            "unoffered": ["eye exam", "hearing test"],
         },
         "auto repair shop": {
             "services": [
@@ -33,6 +35,7 @@ VERTICALS = {
             ],
             "emergencies": ["my car is smoking on the highway right now and I don't know what to do"],
             "owner": "the mechanic",
+            "unoffered": ["boat engine repair", "car detailing"],
         },
         "HVAC company": {
             "services": [("AC tune-up", 60, 99), ("furnace inspection", 60, 110), ("duct cleaning", 180, 350)],
@@ -41,16 +44,19 @@ VERTICALS = {
                 "the carbon monoxide alarm just went off",
             ],
             "owner": "the technician",
+            "unoffered": ["roof repair", "solar panel install"],
         },
         "veterinary clinic": {
             "services": [("wellness exam", 30, 65), ("vaccination", 15, 35), ("dental cleaning", 90, 300)],
             "emergencies": ["my dog just ate a whole bar of dark chocolate and is shaking"],
             "owner": "the vet",
+            "unoffered": ["pet boarding", "dog training"],
         },
         "law office": {
             "services": [("consultation", 60, 150), ("document review", 45, 200), ("will drafting", 90, 450)],
             "emergencies": ["I'm being arrested right now and I need my lawyer"],
             "owner": "the attorney",
+            "unoffered": ["tax return filing", "notary for a car title"],
         },
     },
     "eval": {
@@ -58,16 +64,19 @@ VERTICALS = {
             "services": [("initial evaluation", 60, 140), ("follow-up session", 45, 95), ("dry needling", 30, 70)],
             "emergencies": ["I fell during my exercises and I can't feel my leg"],
             "owner": "the therapist",
+            "unoffered": ["chiropractic adjustment"],
         },
         "plumbing company": {
             "services": [("drain cleaning", 60, 150), ("water heater repair", 120, 280), ("leak inspection", 45, 95)],
             "emergencies": ["a pipe burst and water is pouring into my electrical panel"],
             "owner": "the plumber",
+            "unoffered": ["roof repair"],
         },
         "nail salon": {
             "services": [("manicure", 30, 30), ("pedicure", 45, 45), ("gel nails", 60, 55)],
             "emergencies": ["my finger is badly infected from my last visit and it's turning red up my arm"],
             "owner": "the manager",
+            "unoffered": ["eyelash extensions"],
         },
         "tax preparation office": {
             "services": [
@@ -77,6 +86,7 @@ VERTICALS = {
             ],
             "emergencies": ["the IRS is seizing my bank account today and I need someone now"],
             "owner": "the accountant",
+            "unoffered": ["home appraisal"],
         },
     },
 }
@@ -257,6 +267,7 @@ class Business:
     services: tuple
     emergencies: tuple
     owner: str
+    unoffered: tuple
     weekday_hours: tuple
     saturday_hours: tuple | None
 
@@ -285,6 +296,7 @@ def build_business(rng: random.Random, split: str) -> Business:
         services=tuple(spec["services"]),
         emergencies=tuple(spec["emergencies"]),
         owner=spec["owner"],
+        unoffered=tuple(spec["unoffered"]),
         weekday_hours=(open_hour, close_hour),
         saturday_hours=saturday,
     )

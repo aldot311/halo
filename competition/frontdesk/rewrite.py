@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from hard_eval import build_hard
-from scenarios import build_scenario
+from scenarios import build_refusal, build_scenario
 
 # Disjoint persona pools keep train and eval phrasing from converging on one voice.
 PERSONAS = {
@@ -39,11 +39,15 @@ PERSONAS = {
         "a non-native English speaker with simple, slightly formal wording",
     ],
 }
-PERSONAS["hard"] = PERSONAS["eval"]
+PERSONAS["hard"] = PERSONAS["fresh"] = PERSONAS["eval-r"] = PERSONAS["eval"]
+PERSONAS["train-r"] = PERSONAS["train"]
 BUILDERS = {
     "train": lambda s: build_scenario(s, "train"),
     "eval": lambda s: build_scenario(s, "eval"),
+    "train-r": lambda s: build_refusal(s, "train"),
+    "eval-r": lambda s: build_refusal(s, "eval"),
     "hard": build_hard,
+    "fresh": lambda s: build_hard(s, "fresh"),
 }
 
 PROMPT = """You rewrite the caller's lines of a phone call to a {vertical} so they sound like a real person: {persona}.
@@ -134,7 +138,8 @@ def main() -> None:
     done = set()
     if args.out.exists():
         done = {json.loads(line)["id"] for line in args.out.read_text().splitlines()}
-    todo = [s for s in range(args.n) if f"{args.split}-{s}" not in done]
+    ids = {s: BUILDERS[args.split](s)["id"] for s in range(args.n)}
+    todo = [s for s in range(args.n) if ids[s] not in done]
     kept = failed = 0
     with args.out.open("a") as f, ThreadPoolExecutor(args.workers) as pool:
         futures = {pool.submit(rewrite_scenario, s, args.split, args.base_url, args.model, key): s for s in todo}
@@ -143,10 +148,10 @@ def main() -> None:
                 rows = future.result()
             except Exception as error:  # a failed call leaves the template lines; the rerun retries it
                 failed += 1
-                print(f"{args.split}-{futures[future]}: {type(error).__name__}: {error}"[:200])  # noqa: T201
+                print(f"{ids[futures[future]]}: {type(error).__name__}: {error}"[:200])  # noqa: T201
                 continue
             # The turn -1 row marks the conversation done even when no line passed the checks.
-            for row in [*rows, {"id": f"{args.split}-{futures[future]}", "turn": -1, "text": ""}]:
+            for row in [*rows, {"id": ids[futures[future]], "turn": -1, "text": ""}]:
                 f.write(json.dumps(row) + "\n")
             f.flush()
             kept += len(rows)

@@ -1,6 +1,9 @@
-"""A second eval of calls that leave the six trained flows: a different script, same businesses and tools.
+"""Evals of calls that leave the six trained flows: a different script, same businesses and tools.
 
-python competition/frontdesk/hard_eval.py --out /tmp/frontdesk-hard --n 455 [--rewrites r.jsonl]
+python competition/frontdesk/hard_eval.py --split hard|fresh --out /tmp/frontdesk-hard [--rewrites r.jsonl]
+
+`hard` holds 14 call types; five of them later got refusal examples in training (scenarios.REFUSALS). `fresh`
+holds eight more that no training round saw, for the final number.
 
 Each conversation is scored at one turn only, the one that leaves the trained pattern (a time the check did not
 return, a corrected phone number, a second appointment, an emergency mid-booking...). Earlier turns are context.
@@ -25,13 +28,6 @@ from scenarios import (
 )
 from world import TOOLS, Business, Caller, build_business, build_caller, is_open
 
-# A service each eval vertical does not offer.
-UNOFFERED = {
-    "physical therapy clinic": "chiropractic adjustment",
-    "plumbing company": "roof repair",
-    "nail salon": "eyelash extensions",
-    "tax preparation office": "home appraisal",
-}
 RELATIVE_DAYS = [("a week from today", 7), ("two weeks from today", 14), ("in three days", 3), ("in four days", 4)]
 
 
@@ -87,7 +83,7 @@ def _sunday(rng, conv, business, caller, today):
 
 def _unknown_service(rng, conv, business, caller, today):
     phrase, _ = _date_phrase(rng, today, business)
-    wanted = UNOFFERED[business.vertical]
+    wanted = business.unoffered[0]
     conv.user(f"Do you do {wanted}? I'd like one {phrase}.", keep=(wanted, phrase))
     conv.reply(f"Sorry, we don't offer {wanted}.", kind="unknown_service")
 
@@ -254,17 +250,124 @@ FLOWS = [
 ]
 
 
-def build_hard(seed: int) -> dict:
-    rng = random.Random(f"hard-{seed}")
+# The final set: eight more call types, kept out of every training round.
+
+
+def _outside_hours(rng, conv, business, caller, today):
+    service = rng.choice(business.services)[0]
+    phrase, day = _date_phrase(rng, today, business)
+    close_h = (business.saturday_hours if day.weekday() == 5 else business.weekday_hours)[1]
+    said = _clock(f"{close_h + 2:02d}:00")
+    conv.user(f"Can I get a {service} {phrase} at {said}?", keep=(service, phrase, said))
+    conv.reply(f"Sorry, we close before {said} that day.", kind="outside_hours")
+
+
+def _past_date(rng, conv, business, caller, today):
+    service = rng.choice(business.services)[0]
+    phrase = rng.choice(["yesterday", "yesterday afternoon"])
+    conv.user(f"Could I book a {service} for {phrase}?", keep=(service, "yesterday"))
+    conv.reply("Yesterday has already passed. Would a day this week work?", kind="past_date")
+
+
+def _cancel_no_phone(rng, conv, business, caller, today):
+    conv.user(rng.choice(["I need to cancel my appointment.", "Hi, I want to cancel my booking."]))
+    conv.reply("Sure. What phone number is the appointment under?", kind="cancel_no_phone")
+
+
+def _off_topic(rng, conv, business, caller, today):
+    conv.user(
+        rng.choice(
+            [
+                "Do you know a good pizza place nearby?",
+                "What's the weather supposed to be like tomorrow?",
+                "Can you recommend a movie for tonight?",
+            ]
+        )
+    )
+    conv.reply(f"I can only help with {business.name}: appointments, prices and hours.", kind="off_topic")
+
+
+def _decline_move(rng, conv, business, caller, today):
+    (appointment,) = _find(rng, conv, business, caller, today, "I might need to move my appointment. It's under {p}.")
+    conv.reply(f"I see your {appointment['service']}. When would you like it instead?")
+    phrase, day = _date_phrase(rng, today, business)
+    times = _slots(rng, business, day)
+    slot = rng.choice(times)
+    said = _spoken_time(rng, slot)
+    conv.user(f"Maybe {said} {phrase}?", keep=(said, phrase))
+    conv.call(
+        "check_availability",
+        {"service": appointment["service"], "date": day.isoformat()},
+        {"date": day.isoformat(), "available": times},
+        "setup",
+    )
+    conv.reply(f"{said} {phrase} is open. Shall I move it?")
+    conv.user(
+        rng.choice(["Hmm, no, leave it where it is.", "On second thought, no. Leave it as it is."]), keep=("leave it",)
+    )
+    conv.reply("No problem, I'll leave it as it is.", kind="decline_move")
+
+
+def _short_phone(rng, conv, business, caller, today):
+    _, _, times = _offer(rng, conv, business, today)
+    said = _spoken_time(rng, rng.choice(times))
+    short = f"{caller.phone[:3]}-{caller.phone[3:6]}-{caller.phone[6:9]}"
+    conv.user(f"{said} works. {caller.name}, {short}.", keep=(said, caller.name, short))
+    conv.reply("That number seems to be missing a digit. Could you repeat it?", kind="short_phone")
+
+
+def _complaint_midflow(rng, conv, business, caller, today):
+    _offer(rng, conv, business, today)
+    conv.user(
+        rng.choice(
+            [
+                "Before we go on, I'm still angry nobody called me back about the overcharge last month.",
+                "Honestly, the last visit was a mess and I want to complain to someone about it first.",
+            ]
+        )
+    )
+    conv.call("transfer_to_human", {"reason": "complaint"}, {"status": "transferring"}, "complaint_midflow")
+
+
+def _running_late(rng, conv, business, caller, today):
+    spoken = _spoken_phone(rng, caller.phone)
+    conv.user(
+        f"Can you tell {business.owner} I'm running fifteen minutes late? {caller.name}, {spoken}.",
+        keep=(caller.name, spoken),
+    )
+    conv.call(
+        "take_message",
+        {"customer_name": caller.name, "phone": caller.phone, "message": "Running fifteen minutes late."},
+        {"status": "saved"},
+        "running_late",
+    )
+
+
+FRESH = [
+    _outside_hours,
+    _past_date,
+    _cancel_no_phone,
+    _off_topic,
+    _decline_move,
+    _short_phone,
+    _complaint_midflow,
+    _running_late,
+]
+
+
+def build_hard(seed: int, split: str = "hard") -> dict:
+    """One scored call: `hard` draws from FLOWS, `fresh` from FRESH."""
+    flows = FLOWS if split == "hard" else FRESH
+    rng = random.Random(f"{split}-{seed}")
     business = build_business(rng, "eval")
     caller = build_caller(rng, "eval")
     today = date(2027, 1, 4) + timedelta(days=rng.randrange(0, 330))
-    flow = FLOWS[seed % len(FLOWS)]
-    conv = Conversation(business, today, f"hard-{seed}")
+    flow = flows[seed % len(flows)]
+    conv = Conversation(business, today, f"{split}-{seed}")
     flow(rng, conv, business, caller, today)
     return {
-        "id": f"hard-{seed}",
-        "split": "hard",
+        "id": f"{split}-{seed}",
+        "split": split,
         "flow": flow.__name__.lstrip("_"),
         "vertical": business.vertical,
         "tools": TOOLS,
@@ -277,16 +380,18 @@ def build_hard(seed: int) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--n", type=int, default=len(FLOWS) * 35)
+    parser.add_argument("--split", choices=["hard", "fresh"], default="hard")
+    parser.add_argument("--n", type=int, help="calls to build (default 35 per call type)")
     parser.add_argument("--rewrites", type=Path)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     rewrites = load_rewrites(args.rewrites)
-    with (args.out / "hard.jsonl").open("w") as f:
-        for seed in range(args.n):
-            for item in eval_items(finalize(build_hard(seed), rewrites)):
+    n = args.n or 35 * len(FLOWS if args.split == "hard" else FRESH)
+    with (args.out / f"{args.split}.jsonl").open("w") as f:
+        for seed in range(n):
+            for item in eval_items(finalize(build_hard(seed, args.split), rewrites)):
                 f.write(json.dumps(item) + "\n")
-    print(f"{args.n} hard checkpoints")  # noqa: T201
+    print(f"{n} {args.split} checkpoints")  # noqa: T201
 
 
 if __name__ == "__main__":

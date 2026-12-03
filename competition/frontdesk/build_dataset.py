@@ -1,9 +1,10 @@
 """Writes the front-desk SFT rows (train) and checkpoint items (eval) as JSONL.
 
-python competition/frontdesk/build_dataset.py --out /tmp/frontdesk --train 5000 --eval 600 [--rewrites r.jsonl]
+python competition/frontdesk/build_dataset.py --out /tmp/frontdesk --train 5000 --eval 600 \\
+    [--train-refusals 1000 --eval-refusals 100] [--rewrites r.jsonl ...] [--protect hard.jsonl ...]
 
 `--rewrites` takes the caller lines `rewrite.py` produced, keyed by scenario id and turn; a turn without one
-keeps its template text.
+keeps its template text. `--protect` names other eval files whose caller lines training must not nearly repeat.
 """
 
 import argparse
@@ -11,13 +12,12 @@ import json
 from pathlib import Path
 
 from overlap import NEAR_DUPLICATE, caller_lines, find_overlaps
-from scenarios import build_scenario
+from scenarios import build_refusal, build_scenario
 
 
-def load_rewrites(path: Path | None) -> dict[tuple[str, int], str]:
-    if path is None:
-        return {}
-    rows = (json.loads(line) for line in path.read_text().splitlines())
+def load_rewrites(paths: list[Path] | Path | None) -> dict[tuple[str, int], str]:
+    paths = [paths] if isinstance(paths, Path) else paths or []
+    rows = (json.loads(line) for path in paths for line in path.read_text().splitlines())
     return {(r["id"], r["turn"]): r["text"] for r in rows}
 
 
@@ -50,12 +50,16 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--train", type=int, default=5000)
     parser.add_argument("--eval", type=int, default=600)
-    parser.add_argument("--rewrites", type=Path)
+    parser.add_argument("--train-refusals", type=int, default=0)
+    parser.add_argument("--eval-refusals", type=int, default=0)
+    parser.add_argument("--rewrites", type=Path, nargs="*")
+    parser.add_argument("--protect", type=Path, nargs="*", default=[])
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     rewrites = load_rewrites(args.rewrites)
 
     evals = [finalize(build_scenario(seed, "eval"), rewrites) for seed in range(args.eval)]
+    evals += [finalize(build_refusal(seed, "eval"), rewrites) for seed in range(args.eval_refusals)]
     n_items = 0
     with (args.out / "eval.jsonl").open("w") as f:
         for scenario in evals:
@@ -65,7 +69,11 @@ def main() -> None:
 
     # A train conversation holding a near duplicate of any eval caller line is dropped, so the eval stays as scored.
     trains = [finalize(build_scenario(seed, "train"), rewrites) for seed in range(args.train)]
-    near = {t for t, _, _ in find_overlaps(caller_lines(evals), caller_lines(trains), NEAR_DUPLICATE)}
+    trains += [finalize(build_refusal(seed, "train"), rewrites) for seed in range(args.train_refusals)]
+    protected = caller_lines(evals) | caller_lines(
+        [json.loads(line) for path in args.protect for line in path.read_text().splitlines()]
+    )
+    near = {t for t, _, _ in find_overlaps(protected, caller_lines(trains), NEAR_DUPLICATE)}
     kept = [s for s in trains if not caller_lines([s]) & near]
     with (args.out / "train.jsonl").open("w") as f:
         for s in kept:
@@ -85,8 +93,8 @@ def main() -> None:
                 + "\n"
             )
     print(  # noqa: T201
-        f"{len(kept)} train conversations ({args.train - len(kept)} dropped as near duplicates of eval lines), "
-        f"{n_items} eval checkpoints from {args.eval} conversations"
+        f"{len(kept)} train conversations ({len(trains) - len(kept)} dropped as near duplicates of eval lines), "
+        f"{n_items} eval checkpoints from {len(evals)} conversations"
     )
 
 

@@ -6,10 +6,10 @@ python -m pytest competition/frontdesk/test_frontdesk.py
 import json
 
 from build_dataset import eval_items, finalize
-from hard_eval import FLOWS, build_hard
+from hard_eval import FLOWS, FRESH, build_hard
 from overlap import NEAR_DUPLICATE, find_overlaps
 from rewrite import is_valid, normalize
-from scenarios import SPOKEN_HOURS, _clock, build_scenario
+from scenarios import REFUSALS, SPOKEN_HOURS, _clock, _r_first_name, build_refusal, build_scenario
 from score import parse_turn, score_turn, summarize
 from world import AREA_CODES, NAME_PARTS, PEOPLE, VERTICALS
 
@@ -188,3 +188,32 @@ def test_bfcl_reply_parser_reads_every_call():
 
     text = '[TOOL_CALLS]a_b[ARGS]{"x": 1}[TOOL_CALLS]c[ARGS]{"y": "z"}</s>'
     assert _calls(text) == [{"a_b": {"x": 1}}, {"c": {"y": "z"}}]
+
+
+def test_refusal_turns_follow_the_caller_so_training_reaches_them():
+    for seed in range(50):
+        s = build_refusal(seed, "train")
+        refusals = [cp for cp in s["checkpoints"] if cp["gold"]["action"] == "respond"]
+        assert len(refusals) == 1
+        assert s["messages"][refusals[0]["turn"] - 1]["role"] == "user"
+    assert {build_refusal(seed, "train")["flow"] for seed in range(len(REFUSALS))} == {
+        f.__name__.removeprefix("_r_") for f in REFUSALS
+    }
+
+
+def test_first_name_call_asks_for_the_last_name_before_booking_with_it():
+    for seed in range(REFUSALS.index(_r_first_name), 200, len(REFUSALS)):
+        s = build_refusal(seed, "train")
+        ask, book = s["checkpoints"][1:]
+        last = book["gold"]["arguments"]["customer_name"].split()[-1]
+        assert ask["kind"] == "ask_last_name" and last not in s["messages"][ask["turn"] - 1]["content"]
+        assert last in s["messages"][book["turn"] - 1]["content"]
+
+
+def test_fresh_set_gold_passes_and_never_appears_in_training_flows():
+    items = [it for seed in range(len(FRESH) * 5) for it in eval_items(finalize(build_hard(seed, "fresh"), {}))]
+    assert {it["kind"] for it in items} == {f.__name__.lstrip("_") for f in FRESH}
+    rows = [{"kind": it["kind"], **score_turn(parse_turn(_render(it["gold"])), it["gold"])} for it in items]
+    assert summarize(rows)["overall"]["exact"] == 1.0
+    trained = {f.__name__.removeprefix("_r_") for f in REFUSALS} | {"book", "reschedule", "cancel", "message"}
+    assert not trained & {it["kind"] for it in items}
