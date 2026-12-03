@@ -5,9 +5,11 @@ python -m pytest competition/frontdesk/test_frontdesk.py
 
 import json
 import re
+from pathlib import Path
 
 from anchor import _first_user, to_message
 from build_dataset import eval_items, finalize
+from eval_sets import build_eval_sets
 from hard_eval import FLOWS, FRESH, build_hard
 from overlap import NEAR_DUPLICATE, find_overlaps
 from rewrite import is_valid, normalize
@@ -263,3 +265,16 @@ def test_anchor_prompt_is_only_the_first_user_turn():
         _first_user("USER: Hi there friend\nsecond line\n\n\nASSISTANT: <functioncall> {}")
         == "Hi there friend\nsecond line"
     )
+
+
+def test_eval_sets_rebuild_with_their_sizes_and_rewrites():
+    sets = build_eval_sets()
+    assert {name: len(items) for name, items in sets.items()} == {"main": 1467, "hard": 490, "fresh": 280}
+    rewritten = sum(
+        m["content"] != t["content"]
+        for name in sets
+        for it, template in zip(sets[name], build_eval_sets(Path("/dev/null"))[name], strict=True)
+        for m, t in zip(it["messages"], template["messages"], strict=True)
+        if m["role"] == "user"
+    )
+    assert rewritten > 1000
