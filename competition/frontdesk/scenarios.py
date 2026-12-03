@@ -8,6 +8,7 @@ Training uses the conversation; the eval cuts it at each checkpoint and scores t
 import hashlib
 import json
 import random
+import re
 from datetime import date, timedelta
 
 from world import TOOLS, Business, Caller, build_business, build_caller, is_open, system_prompt
@@ -73,13 +74,19 @@ def _list_times(times: list[str]) -> str:
     return spoken[0] if len(spoken) == 1 else ", ".join(spoken[:-1]) + " or " + spoken[-1]
 
 
+# A time, a price or any other number in a receptionist's line: a rewrite must say it the same way.
+NUMBER = re.compile(r"\$?\d+(?::\d{2})?(?: ?[ap]m)?")
+
+
 class Conversation:
     """Builds the message list and records a checkpoint at each assistant decision."""
 
-    def __init__(self, business: Business, today: date, key: str):
+    def __init__(self, business: Business, caller: Caller, today: date, key: str):
         self.key = key
         self.messages = [{"role": "system", "content": system_prompt(business, today)}]
         self.checkpoints = []
+        services = [name for name, _, _ in business.services]
+        self.facts = [*services, *business.unoffered, business.owner, caller.first, caller.last, *WEEKDAYS]
 
     def user(self, text: str, keep: tuple[str, ...] = ()) -> None:
         """`keep` lists the spans a rewrite must leave verbatim: they decide the turn's gold action."""
@@ -96,7 +103,10 @@ class Conversation:
                     "gold": {"action": "respond", "must_include": must_include or []},
                 }
             )
-        self.messages.append({"role": "assistant", "content": text[0].upper() + text[1:]})
+        # The receptionist's own facts in the line are its rewrite anchors, as `keep` is for a caller's line.
+        named = (f for f in self.facts if re.search(rf"\b{re.escape(f)}\b", text, re.IGNORECASE))
+        keep = {*(must_include or []), *NUMBER.findall(text), *named}
+        self.messages.append({"role": "assistant", "content": text[0].upper() + text[1:], "keep": sorted(keep)})
 
     def call(self, name: str, arguments: dict, result: dict, kind: str) -> None:
         self.checkpoints.append(
@@ -402,7 +412,7 @@ def build_scenario(seed: int, split: str) -> dict:
     today = date(2027, 1, 4) + timedelta(days=rng.randrange(0, 330))
     names = sorted(FLOWS)
     flow = rng.choices(names, weights=[FLOWS[n][1] for n in names])[0]
-    conv = Conversation(business, today, f"{split}-{seed}")
+    conv = Conversation(business, caller, today, f"{split}-{seed}")
     FLOWS[flow][0](rng, conv, business, caller, today)
     return {
         "id": f"{split}-{seed}",
@@ -530,7 +540,7 @@ def build_refusal(seed: int, split: str) -> dict:
     caller = build_caller(rng, split)
     today = date(2027, 1, 4) + timedelta(days=rng.randrange(0, 330))
     flow = REFUSALS[seed % len(REFUSALS)]
-    conv = Conversation(business, today, key)
+    conv = Conversation(business, caller, today, key)
     flow(rng, conv, business, caller, today)
     return {
         "id": key,

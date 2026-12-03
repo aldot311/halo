@@ -1,10 +1,11 @@
 """Writes the front-desk SFT rows (train) and checkpoint items (eval) as JSONL.
 
 python competition/frontdesk/build_dataset.py --out /tmp/frontdesk --train 5000 --eval 600 \\
-    [--train-refusals 1000 --eval-refusals 100] [--rewrites r.jsonl ...] [--protect hard.jsonl ...]
+    [--train-refusals 1000 --eval-refusals 100] [--rewrites r.jsonl ...] [--protect hard.jsonl ...] [--anchors a.jsonl]
 
 `--rewrites` takes the caller lines `rewrite.py` produced, keyed by scenario id and turn; a turn without one
 keeps its template text. `--protect` names other eval files whose caller lines training must not nearly repeat.
+`--anchors` appends anchor.py's general rows, already written in the training row shape, to train.jsonl.
 """
 
 import argparse
@@ -22,9 +23,9 @@ def load_rewrites(paths: list[Path] | Path | None) -> dict[tuple[str, int], str]
 
 
 def finalize(scenario: dict, rewrites: dict[tuple[str, int], str]) -> dict:
-    """Applies the scenario's rewritten caller lines and drops the rewrite anchors."""
+    """Applies the scenario's rewritten lines (caller or receptionist) and drops the rewrite anchors."""
     for turn, message in enumerate(scenario["messages"]):
-        if message["role"] == "user":
+        if "keep" in message:
             message["content"] = rewrites.get((scenario["id"], turn), message["content"])
             message.pop("keep")
     return scenario
@@ -54,6 +55,7 @@ def main() -> None:
     parser.add_argument("--eval-refusals", type=int, default=0)
     parser.add_argument("--rewrites", type=Path, nargs="*")
     parser.add_argument("--protect", type=Path, nargs="*", default=[])
+    parser.add_argument("--anchors", type=Path)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     rewrites = load_rewrites(args.rewrites)
@@ -92,9 +94,12 @@ def main() -> None:
                 )
                 + "\n"
             )
+        anchors = args.anchors.read_text().splitlines() if args.anchors else []
+        f.writelines(line + "\n" for line in anchors)
+    dropped = len(trains) - len(kept)
     print(  # noqa: T201
-        f"{len(kept)} train conversations ({len(trains) - len(kept)} dropped as near duplicates of eval lines), "
-        f"{n_items} eval checkpoints from {len(evals)} conversations"
+        f"{len(kept)} train conversations ({dropped} dropped as near duplicates of eval lines), "
+        f"{len(anchors)} anchor rows, {n_items} eval checkpoints from {len(evals)} conversations"
     )
 
 

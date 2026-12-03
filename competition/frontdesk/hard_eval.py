@@ -363,7 +363,7 @@ def build_hard(seed: int, split: str = "hard") -> dict:
     caller = build_caller(rng, "eval")
     today = date(2027, 1, 4) + timedelta(days=rng.randrange(0, 330))
     flow = flows[seed % len(flows)]
-    conv = Conversation(business, today, f"{split}-{seed}")
+    conv = Conversation(business, caller, today, f"{split}-{seed}")
     flow(rng, conv, business, caller, today)
     return {
         "id": f"{split}-{seed}",

@@ -4,7 +4,9 @@ python -m pytest competition/frontdesk/test_frontdesk.py
 """
 
 import json
+import re
 
+from anchor import to_message
 from build_dataset import eval_items, finalize
 from hard_eval import FLOWS, FRESH, build_hard
 from overlap import NEAR_DUPLICATE, find_overlaps
@@ -217,3 +219,38 @@ def test_fresh_set_gold_passes_and_never_appears_in_training_flows():
     assert summarize(rows)["overall"]["exact"] == 1.0
     trained = {f.__name__.removeprefix("_r_") for f in REFUSALS} | {"book", "reschedule", "cancel", "message"}
     assert not trained & {it["kind"] for it in items}
+
+
+def test_receptionist_lines_anchor_every_time_name_and_service():
+    for seed in range(200):
+        for scenario in (build_scenario(seed, "train"), build_refusal(seed, "train")):
+            for m in scenario["messages"]:
+                if m["role"] != "assistant" or "keep" not in m:
+                    continue
+                for time in re.findall(r"\d+(?::\d{2})? [ap]m", m["content"]):
+                    assert time in m["keep"], (m["content"], m["keep"])
+                assert all(k.casefold() in m["content"].casefold() for k in m["keep"])
+    line = build_refusal(1, "train")["messages"][2]
+    assert line["content"].startswith("Sorry, we don't offer")
+    assert {"hearing test", "cleaning", "checkup"} <= set(line["keep"])
+
+
+def test_receptionist_rewrite_lands_only_on_its_turn():
+    scenario = build_scenario(3, "train")
+    turn = next(i for i, m in enumerate(scenario["messages"]) if m["role"] == "assistant" and "keep" in m)
+    done = finalize(scenario, {(scenario["id"], turn): "Friday works: 10 am or 12:30 pm, your pick."})
+    assert done["messages"][turn]["content"] == "Friday works: 10 am or 12:30 pm, your pick."
+    assert not any("keep" in m for m in done["messages"])
+    assert (
+        done["messages"][turn + 1]["content"]
+        == finalize(build_scenario(3, "train"), {})["messages"][turn + 1]["content"]
+    )
+
+
+def test_anchor_reply_becomes_a_training_message():
+    call = to_message('[TOOL_CALLS]get_news[ARGS]{"country": "US"}</s>', "glaive-1")
+    assert call["tool_calls"][0]["function"] == {"name": "get_news", "arguments": '{"country": "US"}'}
+    assert len(call["tool_calls"][0]["id"]) == 9
+    assert to_message("Sure, here is a poem.</s>", "g")["content"] == "Sure, here is a poem."
+    assert to_message("Sure, here is a poem that never", "g") is None
+    assert to_message('[TOOL_CALLS]get_news[ARGS]{"country": </s>', "g") is None
