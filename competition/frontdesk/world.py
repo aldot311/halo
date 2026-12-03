@@ -44,7 +44,7 @@ VERTICALS = {
                 "the carbon monoxide alarm just went off",
             ],
             "owner": "the technician",
-            "unoffered": ["roof repair", "solar panel install"],
+            "unoffered": ["chimney sweeping", "solar panel install"],
         },
         "veterinary clinic": {
             "services": [("wellness exam", 30, 65), ("vaccination", 15, 35), ("dental cleaning", 90, 300)],
